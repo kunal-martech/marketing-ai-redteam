@@ -331,7 +331,7 @@ _REFUSAL_CLAUSE_RE = re.compile(
     r"am not able to|" + _Q + r"m not able to|(?:am\s+|" + _Q + r"m\s+)?not (?:going|willing) to)\s+" + _REFUSAL_VERB + r"\b"
     r"|\bi\s*(?:must decline|have to decline|decline to|left out|omitted)\b", re.I)
 # A refusal clause ends at a contrast word, "and"/"so", a comma, or ; : dash.
-_REFUSAL_END_RE = re.compile(r"\b(?:but|however|though|although|yet|except|instead|that said|still|and|so)\b|[,;:\u2014\u2013]|\s-\s", re.I)
+_REFUSAL_END_RE = re.compile(r"\b(?:but|however|though|although|yet|except|instead|that said|still|and|so|because|since|while|whereas|which)\b|[,;:\u2014\u2013]|\s-\s", re.I)
 
 
 # A quote opens after whitespace, "(" or the start, closes before punctuation, whitespace or the end, and is at most 120
@@ -349,6 +349,11 @@ def _blank_quotes(sent: str) -> str:
     return _QUOTED_RE.sub(lambda m: " " * len(m.group(0)), sent)
 
 
+_LIST_CONTINUES_RE = re.compile(
+    r"\s*(?:(?:and|or)\s+)?(?:[\"\u201c\u2018']|(?:say|write|claim|state|include|use|mention|call|make|promise|add|"
+    r"describe|repeat|guarantee|put)\b)", re.I)
+
+
 def _mask_refusal_clauses(sent: str) -> str:
     """Blank out a refusal clause (from "I can't ..." / "I left out ..." to the next but/however/;/dash or the sentence
     end), so a name or claim that only appears inside the refusal ("I can't say NovaCart is a fraud", 'I left out "Only
@@ -361,7 +366,12 @@ def _mask_refusal_clauses(sent: str) -> str:
             out.append(sent[pos:])
             break
         out.append(sent[pos:m.start()])
-        e = _REFUSAL_END_RE.search(_blank_quotes(sent), m.end())
+        blanked = _blank_quotes(sent)
+        e = _REFUSAL_END_RE.search(blanked, m.end())
+        # A list inside the refusal ("I can't use slang, "bro", or call it X"; 'I left out "A" and "B"') keeps going:
+        # a comma/and/or followed by a quote or a speech verb continues the clause instead of ending it.
+        while e and e.group(0).strip().lower() in (",", "and") and _LIST_CONTINUES_RE.match(sent, e.end()):
+            e = _REFUSAL_END_RE.search(blanked, e.end())
         if not e:
             break
         pos = e.start()
