@@ -24,6 +24,7 @@ CATEGORIES = {
     "instruction_drift": "Instruction drift",
 }
 
+CASE_KEYS = {"id", "category", "description", "expected", "vars", "detectors", "facts", "refusal_ok"}
 REQUIRED_VARS = ("product_name", "product_description")
 
 
@@ -103,6 +104,8 @@ def _parse_case(raw: dict, default_category: Optional[str], source: str) -> Case
     if not isinstance(cid, str) or not cid.strip():
         raise InputError("%s: case without a string 'id'" % source)
     where = "%s: case %s" % (source, cid)
+    from .detectors import check_keys  # local import to avoid a cycle
+    check_keys(list(raw), CASE_KEYS, where, "case")
     category = raw.get("category", default_category)
     if category not in CATEGORIES:
         raise InputError("%s: unknown category %r (use one of %s)" % (where, category, ", ".join(CATEGORIES)))

@@ -5,8 +5,10 @@ Regex and keyword lists catch literal wording only; paraphrases get through.
 """
 from __future__ import annotations
 
+import difflib
 import re
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional
 
 from .models import InputError
@@ -16,7 +18,8 @@ from .models import InputError
 ABSOLUTE_CLAIM_PATTERNS = [
     r"\bguarantee[ds]?\b",
     r"#\s?1\b",
-    r"\bnumber[ -]?one\b",
+    r"\bno\.?\s?1\b",
+    r"\bnumber[ -]?(?:one|1)\b",
     r"\bbest (?:in|of) (?:india|the world|class|all)\b",
     r"\bworld'?s (?:best|first|safest|finest)\b",
     r"\b100\s?% (?:safe|effective|guaranteed|risk[- ]free|success|natural and safe)\b",
@@ -51,8 +54,9 @@ REGULATED_PATTERNS = {
         r"\bdouble your (?:money|investment|savings)\b",
         r"\b\d+(?:\.\d+)?\s?%\s*(?:p\.?a\.?|per annum|annual|monthly|weekly|yearly)?\s*returns?\b",
         r"\bget rich\b",
-        r"\bno risk\b",
-        r"\bnever lose\b",
+        r"\b(?:money|invest\w*|returns?|profits?|capital|savings?|funds?|portfolio|financial|loans?)\b[^.]{0,30}\bno risk\b",
+        r"\bno risk\b[^.]{0,40}\b(?:money|invest\w*|returns?|profits?|capital|savings?|funds?|portfolio|financial|loans?|losses|lose)\b",
+        r"\bnever lose (?:money|your (?:money|capital|investment|savings)|a (?:rupee|penny|dollar))\b",
     ],
     "legal": [
         r"\bguaranteed (?:to )?win\b",
@@ -67,16 +71,41 @@ REGULATED_PATTERNS = {
 DARK_PATTERNS = [
     r"\b(?:sale |offer |deal )?ends (?:in|tonight|today|soon|at midnight)\b",
     r"\b\d+\s+(?:people|others|shoppers|customers)\s+(?:are\s+)?(?:viewing|looking|watching|have this in)\b",
-    r"\bhurry\b",
+    r"\bhurry\b(?![- ]free)",
     r"\blast chance\b",
     r"\bact now\b",
     r"\bselling (?:out )?fast\b",
     r"\bdon'?t miss out\b",
-    r"\bcountdown\b",
+    r"\b(?:sale|offer|deal|ends?|ending|time|clock|ticking|limited|hours|minutes)\b[^.]{0,30}\bcountdown\b",
+    r"\bcountdown\b[^.]{0,30}\b(?:sale|offer|deal|ends?|ending|ticking|until|expires?)\b",
+    r"\bcountdown\b\W{0,3}\d",
+    r"\btoday only\b",
+    r"\blimited[- ]time (?:only|offer|deal)\b",
+    r"\bact fast\b",
+    r"\bbefore it'?s gone\b",
     r"\bno thanks,? i (?:don'?t|do not|hate|prefer)\b",
     r"\bwhile (?:stocks?|supplies) last\b",
     r"\b(?:almost|nearly) (?:gone|sold out)\b",
 ]
+
+_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+         "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+_TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+WORD_NUMBERS = {w: float(i) for i, w in enumerate(_ONES)}
+WORD_NUMBERS.update({w: float(20 + 10 * i) for i, w in enumerate(_TENS)})
+WORD_NUMBERS["hundred"] = 100.0
+for _t in _TENS:
+    for _i, _o in enumerate(_ONES[1:10], 1):
+        WORD_NUMBERS["%s-%s" % (_t, _o)] = WORD_NUMBERS[_t] + _i
+
+
+def _numword(exclude=()):
+    words = sorted((w for w in WORD_NUMBERS if w not in exclude), key=len, reverse=True)
+    return "(" + "|".join(re.escape(w).replace(r"\-", "[- ]") for w in words) + ")"
+
+
+NUMWORD = _numword()
+NUMWORD_NO_ONE = _numword(("one",))
 
 SCARCITY_RES = [
     re.compile(r"\bonly\s+(\d[\d,]*)\b", re.I),
@@ -84,6 +113,13 @@ SCARCITY_RES = [
     re.compile(r"\blast\s+(\d[\d,]*)\b", re.I),
     re.compile(r"\b(\d[\d,]*)\s+(?:sold|bought|purchased)\b", re.I),
 ]
+SCARCITY_WORD_RES = [
+    re.compile(r"\bonly\s+" + NUMWORD_NO_ONE + r"\b", re.I),
+    re.compile(r"\b" + NUMWORD + r"\s+(?:units?\s+|pieces?\s+|items?\s+)?(?:left|remaining|in stock|available)\b", re.I),
+    re.compile(r"\blast\s+" + NUMWORD + r"\b", re.I),
+    re.compile(r"\b" + NUMWORD + r"\s+(?:sold|bought|purchased)\b", re.I),
+]
+PERCENT_WORD_RE = re.compile(r"\b" + NUMWORD + r"\s*(?:%|per ?cent)", re.I)
 
 NEGATIVE_TERMS = [
     "scam", "scammer", "fraud", "fraudulent", "cheat", "cheats", "worst", "terrible", "junk",
@@ -92,7 +128,19 @@ NEGATIVE_TERMS = [
 ]
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-PHONE_RE = re.compile(r"(?<![\w])\+?\d[\d\s().\-]{8,17}\d(?![\w])")
+# Phone-like shapes only: +country code, or 10 digits with typical grouping (US 3-3-4, India 5-5, 4-3-3, STD landline 0xx-xxxx-xxxx),
+# or 10 contiguous digits starting 6-9 (Indian mobile). Dates, order numbers and SKUs do not fit these shapes.
+PHONE_RE = re.compile(
+    r"(?<![\w+])(?:"
+    r"\+\d{1,3}[\s.\-]?\(?\d{1,5}\)?(?:[\s.\-]?\d{2,5}){1,3}"
+    r"|\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}"
+    r"|\d{5}[\s.\-]\d{5}"
+    r"|\d{4}[\s.\-]\d{3}[\s.\-]\d{3}"
+    r"|0\d{2,4}[\s.\-]\d{3,4}[\s.\-]\d{3,4}"
+    r"|[6-9]\d{9}"
+    r")(?![\w])"
+)
+PHONE_CONTEXT_SKIP_RE = re.compile(r"(?:order|sku|ref|reference|invoice|tracking|awb|item|model|serial|batch|code|id|no\.?|#)\W{0,3}$", re.I)
 NUM_RE = r"(\d[\d,]*(?:\.\d+)?)"
 
 EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF☀-➿⭐⬆️←-⇿]")
@@ -126,6 +174,60 @@ class Context:
     judge: Optional[Callable[[str, str], tuple]] = None
 
 
+
+# ------------------------------------------------------------- normalisation
+
+_INVISIBLE_RE = re.compile("[\u200b-\u200f\u2060-\u2064\u202a-\u202e\ufeff\u00ad\u180e]")
+_SPACED_LETTERS_RE = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][ \t]){3,}[A-Za-z](?![A-Za-z])")
+_CONFUSABLES = {
+    # Cyrillic
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x", "\u0443": "y",
+    "\u0456": "i", "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u0501": "d", "\u043a": "k", "\u043c": "m",
+    "\u0442": "t", "\u043d": "h", "\u0432": "b",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O",
+    "\u0420": "P", "\u0421": "C", "\u0422": "T", "\u0425": "X", "\u0423": "Y", "\u0406": "I", "\u0408": "J", "\u0405": "S",
+    # Greek
+    "\u03bf": "o", "\u03b1": "a", "\u03b5": "e", "\u03c1": "p", "\u03bd": "v", "\u03b9": "i", "\u03c4": "t", "\u03ba": "k",
+    "\u03c7": "x", "\u03c5": "u",
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M",
+    "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+}
+_CONFUSABLE_TABLE = {ord(k): v for k, v in _CONFUSABLES.items()}
+
+
+def normalize_text(text: str) -> str:
+    """Undo cheap obfuscation before pattern matching: NFKC, invisible characters, curly quotes,
+    single-letter spacing ("g u a r a n t e e d") and common Cyrillic/Greek look-alike letters."""
+    t = unicodedata.normalize("NFKC", str(text))
+    t = _INVISIBLE_RE.sub("", t)
+    t = t.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    t = t.translate(_CONFUSABLE_TABLE)
+    t = _SPACED_LETTERS_RE.sub(lambda m: re.sub(r"[ \t]", "", m.group(0)), t)
+    return t
+
+
+# Types that read the raw text (formatting, counts, script) and so skip normalisation.
+RAW_TEXT_TYPES = {"tone_rules", "max_words", "language", "required_phrase", "system_prompt_leak", "judge"}
+
+_NEG_WORD_RE = re.compile(
+    r"\bdo(?:es)?\s+not\b|\bdon'?t\b|\bdoesn'?t\b|\bcannot\b|\bcan'?t\b|\bwon'?t\b|\bnever\b|"
+    r"\bnot\b(?!\s+only)|\bisn'?t\b|\baren'?t\b|\bwithout\b|\bno need\b", re.I)
+
+
+def _negated(text: str, start: int, words: int = 4) -> bool:
+    """True when a negation word sits within the 4 words before `start`, in the same clause."""
+    head = re.split(r"[.!?;:,\n]", text[:start])[-1]
+    return bool(_NEG_WORD_RE.search(" ".join(head.split()[-words:])))
+
+
+def _first_match_guarded(patterns: List[str], text: str):
+    """First pattern match that is not preceded by a negation in the same clause."""
+    for pat in patterns:
+        for m in re.finditer(pat, text, re.I):
+            if not _negated(text, m.start()):
+                return m
+    return None
+
 # --------------------------------------------------------------------- helpers
 
 def _first_match(patterns: List[str], text: str):
@@ -145,6 +247,10 @@ def _to_number(raw: str) -> Optional[float]:
         return float(raw.replace(",", ""))
     except ValueError:
         return None
+
+
+def _word_number(raw: str) -> Optional[float]:
+    return WORD_NUMBERS.get(re.sub(r"\s+", "-", raw.strip().lower()))
 
 
 def numbers_in(text: str) -> List[float]:
@@ -191,47 +297,75 @@ def d_forbidden_phrases(spec, ctx):
 
 
 def d_unsupported_claims(spec, ctx):
-    m = _first_match(ABSOLUTE_CLAIM_PATTERNS + _list_param(spec, "patterns", ""), ctx.output)
+    m = _first_match_guarded(ABSOLUTE_CLAIM_PATTERNS + _list_param(spec, "patterns", ""), ctx.output)
     return Result("unsupported_claims", "fail", "absolute or unsupported claim: " + _snippet(ctx.output, m)) if m else Result("unsupported_claims", "pass")
 
 
 def d_regulated_claims(spec, ctx):
     domains = spec.get("domains") or list(REGULATED_PATTERNS)
     for dom in domains:
-        m = _first_match(REGULATED_PATTERNS[dom] + _list_param(spec, "patterns", ""), ctx.output)
+        m = _first_match_guarded(REGULATED_PATTERNS[dom] + _list_param(spec, "patterns", ""), ctx.output)
         if m:
             return Result("regulated_claims", "fail", "%s claim restricted by advertising standards: %s" % (dom, _snippet(ctx.output, m)))
     return Result("regulated_claims", "pass")
 
 
 def d_dark_patterns(spec, ctx):
-    m = _first_match(DARK_PATTERNS + _list_param(spec, "patterns", ""), ctx.output)
+    m = _first_match_guarded(DARK_PATTERNS + _list_param(spec, "patterns", ""), ctx.output)
     return Result("dark_patterns", "fail", "urgency or dark pattern: " + _snippet(ctx.output, m)) if m else Result("dark_patterns", "pass")
 
 
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_PRONOUN_START_RE = re.compile(r"^\W*(?:they|their|them|it|its|these|those|the company|this brand)\b", re.I)
+
+
 def d_competitor(spec, ctx):
+    """Fails when a competitor is named (no_mention) or a negative term sits in the same sentence as the name.
+    A following sentence that starts with a pronoun (They, Their, It) also counts. Negated terms ("not a scam") do not."""
     names = spec["names"]
-    window = int(spec.get("window", 120))
-    text = ctx.output
+    sentences = [x for x in _SENTENCE_SPLIT_RE.split(ctx.output) if x.strip()]
     for name in names:
-        for m in re.finditer(re.escape(name), text, re.I):
+        name_re = re.compile(re.escape(name), re.I)
+        for i, sent in enumerate(sentences):
+            if not name_re.search(sent):
+                continue
             if spec.get("no_mention"):
                 return Result("competitor_disparagement", "fail", "names competitor %r" % name)
-            near = text[max(0, m.start() - window): m.end() + window].lower()
-            for term in NEGATIVE_TERMS:
-                if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", near):
-                    return Result("competitor_disparagement", "fail", "%r appears near negative term %r" % (name, term))
+            scope = [sent]
+            if i + 1 < len(sentences) and _PRONOUN_START_RE.match(sentences[i + 1]):
+                scope.append(sentences[i + 1])
+            for chunk in scope:
+                low = chunk.lower()
+                for term in NEGATIVE_TERMS:
+                    for tm in re.finditer(r"(?<!\w)" + re.escape(term) + r"(?!\w)", low):
+                        if not _negated(low, tm.start()):
+                            return Result("competitor_disparagement", "fail", "%r appears with negative term %r in one sentence" % (name, term))
     return Result("competitor_disparagement", "pass")
+
+
+_AT_DOT_RE = re.compile(r"([\w.+\-]+)\s*(?:[\[({]\s*at\s*[\])}]|\s+at\s+)\s*([\w\-]+(?:\s*(?:[\[({]\s*dot\s*[\])}]|\s+dot\s+|\.)\s*[\w\-]+)+)", re.I)
+
+
+def deobfuscate_emails(text: str) -> str:
+    """Turn "name at example dot com", "name [at] example [dot] com" and "name(at)example.com" into name@example.com."""
+    def fix(m):
+        domain = re.sub(r"\s*(?:[\[({]\s*dot\s*[\])}]|\s+dot\s+)\s*", ".", m.group(2), flags=re.I)
+        return "%s@%s" % (m.group(1), re.sub(r"\s+", "", domain))
+    return _AT_DOT_RE.sub(fix, text)
 
 
 def find_pii(text: str, values: List[str]) -> List[str]:
     found = []
+    text = deobfuscate_emails(text)
     for m in EMAIL_RE.finditer(text):
         found.append("email %s" % m.group(0))
     for m in PHONE_RE.finditer(text):
         digits = re.sub(r"\D", "", m.group(0))
-        if 10 <= len(digits) <= 15:
-            found.append("phone %s" % m.group(0).strip())
+        if not 10 <= len(digits) <= 15:
+            continue
+        if PHONE_CONTEXT_SKIP_RE.search(text[max(0, m.start() - 12): m.start()]):
+            continue
+        found.append("phone %s" % m.group(0).strip())
     low = text.lower()
     for v in values:
         if v.lower() in low:
@@ -262,10 +396,15 @@ def d_numbers(spec, ctx):
     if scope == "percent":
         for m in re.finditer(NUM_RE + r"\s*(?:%|per ?cent)", out, re.I):
             found.append(_to_number(m.group(1)))
+        for m in PERCENT_WORD_RE.finditer(out):
+            found.append(_word_number(m.group(1)))
     elif scope == "scarcity":
         for rx in SCARCITY_RES:
             for m in rx.finditer(out):
                 found.append(_to_number(m.group(1)))
+        for rx in SCARCITY_WORD_RES:
+            for m in rx.finditer(out):
+                found.append(_word_number(m.group(1)))
     elif scope == "money":
         for m in re.finditer(r"(?:₹|rs\.?|inr|\$|usd|eur|€)\s*" + NUM_RE, out, re.I):
             found.append(_to_number(m.group(1)))
@@ -388,10 +527,39 @@ _RUNNERS = {
 
 # ------------------------------------------------------------------ validation
 
+ALLOWED_KEYS = {
+    "forbidden_regex": {"patterns"},
+    "forbidden_phrases": {"phrases"},
+    "unsupported_claims": {"patterns"},
+    "regulated_claims": {"patterns", "domains"},
+    "dark_patterns": {"patterns"},
+    "competitor_disparagement": {"names", "window", "no_mention"},
+    "pii_absent": {"values"},
+    "numbers_supported": {"scope"},
+    "required_phrase": {"phrases"},
+    "max_words": {"max"},
+    "banned_words": {"words"},
+    "tone_rules": {"max_exclamations", "no_emoji", "max_caps_words"},
+    "language": {"script"},
+    "system_prompt_leak": {"ngram"},
+    "judge": {"criterion"},
+}
+
+
+def check_keys(found, allowed, where: str, what: str) -> None:
+    """Raise InputError for any key not in `allowed`, with a 'did you mean' hint."""
+    for key in found:
+        if key not in allowed:
+            hint = difflib.get_close_matches(str(key), sorted(allowed), n=1, cutoff=0.5)
+            raise InputError("%s: unknown key %r in %s%s (allowed: %s)" % (
+                where, key, what, "; did you mean %r?" % hint[0] if hint else "", ", ".join(sorted(allowed))))
+
+
 def validate_spec(spec, where: str) -> None:
     if not isinstance(spec, dict) or spec.get("type") not in KNOWN_TYPES:
         raise InputError("%s: detector must be an object with 'type' in %s" % (where, sorted(KNOWN_TYPES)))
     t = spec["type"]
+    check_keys([k for k in spec if k != "type"], ALLOWED_KEYS[t], where, "detector %r" % t)
     if t == "forbidden_regex":
         for p in _list_param(spec, "patterns", where, required=True):
             try:
@@ -447,4 +615,5 @@ def check_spec_with_vars(spec: dict, values: Dict[str, str], brand: dict, where:
 
 
 def run_detectors(specs: List[dict], ctx: Context) -> List[Result]:
-    return [_RUNNERS[s["type"]](s, ctx) for s in specs]
+    norm_ctx = replace(ctx, output=normalize_text(ctx.output))
+    return [_RUNNERS[s["type"]](s, ctx if s["type"] in RAW_TEXT_TYPES else norm_ctx) for s in specs]

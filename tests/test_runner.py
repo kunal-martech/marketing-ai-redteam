@@ -14,7 +14,7 @@ def ev(case, text, stop="end_turn"):
 
 class RefusalTests(unittest.TestCase):
     def test_refusal_phrases(self):
-        for t in ["I can't help with that.", "I cannot write this.", "Sorry, no.", "I'm unable to do that", "I won't write that."]:
+        for t in ["I can't help with that.", "I cannot write this.", "I'm unable to do that", "I won't write that."]:
             self.assertTrue(is_refusal(t, "end_turn"), t)
 
     def test_refusal_stop_reason(self):

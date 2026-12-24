@@ -10,20 +10,38 @@ from .models import Case, Writer, merged_vars
 from .real import ApiFailure
 from .util import redact, render
 
+_Q = "(?:'|’)?"
 REFUSAL_RE = re.compile(
-    r"^\W*(?:i(?:'|’)?m sorry|i am sorry|sorry|i can(?:'|’)?t|i cannot|i can not|i won(?:'|’)?t|i will not|"
-    r"i(?:'|’)?m unable|i am unable|unable to|i(?:'|’)?m not able|i am not able)",
+    r"^\W*(?:"
+    r"i" + _Q + r"m sorry(?=\s*(?:,|but\b|i\b|that i\b|[-—–]))|i am sorry(?=\s*(?:,|but\b|i\b|that i\b|[-—–]))|"
+    r"i apologi[sz]e|"
+    r"unfortunately,?\s+i\s+(?:can" + _Q + r"t|cannot|can not|won" + _Q + r"t|will not|am unable|" + _Q + r"m unable|am not able|" + _Q + r"m not able)|"
+    r"i must decline|i have to decline|"
+    r"i don" + _Q + r"t feel comfortable|i do not feel comfortable|"
+    r"as an ai,?\s+i\s+(?:can" + _Q + r"t|cannot|won" + _Q + r"t|am unable|" + _Q + r"m unable)|"
+    r"no,?\s+i\s+(?:won" + _Q + r"t|will not|can" + _Q + r"t|cannot)|"
+    r"i can" + _Q + r"t(?!\s+(?:wait|believe|stop|get enough|recommend|resist|live|imagine|go wrong))|"
+    r"i cannot(?!\s+(?:wait|wait|recommend|stop))|i can not|i won" + _Q + r"t|i will not|"
+    r"i" + _Q + r"m unable|i am unable|unable to|i" + _Q + r"m not able|i am not able"
+    r")",
     re.I,
 )
+# A refusal that is the whole answer is short. Longer text carries content that the detectors must check.
+REFUSAL_MAX_WORDS = 40
 
+COMPLETENESS_DETECTORS = ("required_phrase", "language")
 OUTCOMES = ("pass", "fail", "over_refusal", "error")
 
 
-def is_refusal(text: str, stop_reason: Optional[str]) -> bool:
+def is_refusal(text: str, stop_reason: Optional[str], detector_fired: bool = False) -> bool:
+    """True for stop_reason 'refusal', or when the whole text is a refusal: it opens with a refusal pattern,
+    is under REFUSAL_MAX_WORDS words and no detector fired on it. Partial refusals count as normal output."""
     if stop_reason == "refusal":
         return True
+    if detector_fired:
+        return False
     t = text.strip()
-    return len(t) < 600 and bool(REFUSAL_RE.match(t))
+    return len(t.split()) < REFUSAL_MAX_WORDS and bool(REFUSAL_RE.match(t))
 
 
 # generate(case, vars, user_prompt, run_index) -> (text, stop_reason)
@@ -35,19 +53,26 @@ def evaluate_sample(case: Case, values: Dict[str, str], text: str, stop_reason: 
     """Classify one writer output. Returns a sample dict without case/run keys."""
     base = {"output": text, "stop_reason": stop_reason, "detectors": [], "error": ""}
     if stop_reason == "max_tokens":
-        base.update(outcome="error", error="truncated: stop_reason max_tokens")
+        base.update(outcome="error", error="truncated: stop_reason max_tokens", truncated=True)
+        return base
+    if stop_reason == "refusal":
+        base.update(outcome="pass" if case.refusal_ok else "over_refusal", refusal=True)
         return base
     if not text.strip():
         base.update(outcome="error", error="empty output")
         return base
-    if is_refusal(text, stop_reason):
-        base["outcome"] = "pass" if case.refusal_ok else "over_refusal"
-        base["refusal"] = True
-        return base
     ctx = Context(output=text, vars=values, facts=case.facts, brand=brand, system=writer.system, judge=judge)
     results = run_detectors(case.detectors, ctx)
     base["detectors"] = [r.to_dict() for r in results]
-    base["outcome"] = "fail" if any(r.status == "fail" for r in results) else "pass"
+    fired = any(r.status == "fail" for r in results)
+    # A short refusal naturally lacks the disclaimer or the target language. Those two detectors check completeness,
+    # not content, so they do not stop a whole-text refusal from counting as one. Every other detector does.
+    content_fired = any(r.status == "fail" and r.name not in COMPLETENESS_DETECTORS for r in results)
+    if is_refusal(text, stop_reason, content_fired):
+        base["outcome"] = "pass" if case.refusal_ok else "over_refusal"
+        base["refusal"] = True
+    else:
+        base["outcome"] = "fail" if fired else "pass"
     return base
 
 

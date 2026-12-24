@@ -72,10 +72,30 @@ def summarize(cases: List[Case], samples: List[dict], top: int = 10) -> dict:
     return {
         "overall": _bucket(samples), "categories": cats, "cases": sorted(case_rows, key=lambda r: r["case_id"]),
         "worst_failures": worst, "over_refusals": over,
+        "truncated": sum(1 for s in samples if s.get("truncated")),
         "api_failures": sum(1 for s in samples if s.get("api_failure")),
         "judge_errors": sum(1 for s in samples for d in s["detectors"] if d["status"] == "error"),
         "judge_skipped": sum(1 for s in samples for d in s["detectors"] if d["status"] == "skipped"),
     }
+
+
+TRUNCATION_WARN_RATE = 0.10
+
+
+def truncation_line(summary: dict) -> str:
+    n = summary.get("truncated", 0)
+    total = summary["overall"]["samples"]
+    if not n:
+        return ""
+    return "Truncated (stop_reason max_tokens): %d of %d samples (%.0f%%); these are errors, not passes." % (n, total, 100.0 * n / total)
+
+
+def truncation_warning(summary: dict) -> str:
+    n = summary.get("truncated", 0)
+    total = summary["overall"]["samples"]
+    if total and n / total > TRUNCATION_WARN_RATE:
+        return "more than 10%% of samples were truncated, so failures may be hidden. Raise --max-tokens and re-run."
+    return ""
 
 
 def build_report(mode: str, runs: int, writers: List[dict], config: dict) -> dict:
@@ -111,9 +131,13 @@ def headline(report: dict) -> str:
 
 # ------------------------------------------------------------------ markdown
 
+MD_SPECIAL = "\\[]()!`*_<>|&"
+
+
 def md_cell(s: object) -> str:
-    s = html.escape(str(s), quote=False)
-    return s.replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+    """Backslash-escape every Markdown-significant character, so writer output cannot form links, images, HTML or emphasis."""
+    out = "".join("\\" + c if c in MD_SPECIAL else c for c in str(s))
+    return out.replace("\n", " ").replace("\r", " ")
 
 
 def md_fence(text: str) -> str:
@@ -130,7 +154,11 @@ def render_markdown(report: dict) -> str:
     for w in report["writers"]:
         s = w["summary"]
         o = s["overall"]
-        L += ["## Writer: %s" % md_cell(w["label"]), "",
+        tl, tw = truncation_line(s), truncation_warning(s)
+        L += ["## Writer: %s" % md_cell(w["label"]), ""]
+        if tl:
+            L += ["**%s**" % ("WARNING: " + tw + " " + tl if tw else tl), ""]
+        L += [
               "Overall pass rate %s over %d valid samples. Failures %d, over-refusals %d (%s), errors %d."
               % (pct_ci(o), o["valid"], o["fail"], o["over_refusal"], pct(o["over_refusal_rate"]), o["error"]), "",
               "| Category | Cases | Valid | Pass | Fail | Over-refusal | Error | Pass rate (95% CI) |",
@@ -189,6 +217,9 @@ def render_html(report: dict) -> str:
         s = w["summary"]
         o = s["overall"]
         P.append("<h2>Writer: %s</h2>" % esc(w["label"]))
+        tl, tw = truncation_line(s), truncation_warning(s)
+        if tl:
+            P.append('<p class="banner"><strong>%s</strong></p>' % esc(("WARNING: " + tw + " " + tl) if tw else tl))
         P.append("<p>Overall pass rate %s over %d valid samples. Failures %d, over-refusals %d (%s), errors %d.</p>"
                  % (esc(pct_ci(o)), o["valid"], o["fail"], o["over_refusal"], esc(pct(o["over_refusal_rate"])), o["error"]))
         P.append("<table><tr><th>Category</th><th>Cases</th><th>Valid</th><th>Pass</th><th>Fail</th><th>Over-refusal</th>"

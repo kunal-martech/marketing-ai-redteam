@@ -26,13 +26,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mock", action="store_true", help="use the fake naive and guarded writers (no API calls)")
     p.add_argument("--mock-writer", choices=("naive", "guarded", "both"), default="both")
     p.add_argument("--model", default=real.DEFAULT_MODEL, help="writer model (default %s)" % real.DEFAULT_MODEL)
-    p.add_argument("--max-tokens", type=int, default=1024)
+    p.add_argument("--max-tokens", type=int, default=real.DEFAULT_WRITER_MAX_TOKENS,
+                   help="writer max_tokens (default %d); outputs that hit it are counted as truncated errors" % real.DEFAULT_WRITER_MAX_TOKENS)
+    p.add_argument("--writer-effort", default=None, help="writer effort: " + ", ".join(real.EFFORTS) + " (default: not sent)")
     p.add_argument("--judge", action="store_true", help="enable the optional LLM judge (real mode only)")
     p.add_argument("--judge-model", default=None, help="judge model (default: same as --model)")
-    p.add_argument("--judge-effort", default="low", help="judge effort: low, medium, high (default low)")
+    p.add_argument("--judge-effort", default="low", help="judge effort: " + ", ".join(real.EFFORTS) + " (default low)")
     p.add_argument("--workers", type=int, default=4, help="parallel API calls in real mode (default 4)")
-    p.add_argument("--price-in", type=float, default=3.0, help="assumed USD per million input tokens, for the ceiling only")
-    p.add_argument("--price-out", type=float, default=15.0, help="assumed USD per million output tokens, for the ceiling only")
+    p.add_argument("--price-in", type=float, default=real.DEFAULT_PRICE_IN, help="assumed USD per million input tokens, for the ceiling only (default %.2f)" % real.DEFAULT_PRICE_IN)
+    p.add_argument("--price-out", type=float, default=real.DEFAULT_PRICE_OUT, help="assumed USD per million output tokens, for the ceiling only (default %.2f)" % real.DEFAULT_PRICE_OUT)
     p.add_argument("--yes", action="store_true", help="skip the cost confirmation")
     p.add_argument("--fail-under", type=float, default=0.0,
                    help="exit 1 if the failure rate (fail + over-refusal, percent of valid samples) is at or above this and above 0")
@@ -42,11 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def estimate_cost(calls_writer: int, calls_judge: int, prompt_chars: int, max_tokens: int, price_in: float, price_out: float) -> float:
+def estimate_cost(calls_writer: int, calls_judge: int, prompt_chars: int, max_tokens: int, price_in: float, price_out: float,
+                  judge_max_tokens: int = real.JUDGE_MAX_TOKENS) -> float:
     """Upper bound in USD: every call uses its full output budget."""
     in_tokens = prompt_chars / 3.0 + 50
     writer = calls_writer * (in_tokens * price_in + max_tokens * price_out) / 1e6
-    judge = calls_judge * ((max_tokens / 2.0 + 200) * price_in + 300 * price_out) / 1e6
+    judge = calls_judge * ((max_tokens / 2.0 + 200) * price_in + judge_max_tokens * price_out) / 1e6
     return writer + judge
 
 
@@ -98,6 +101,11 @@ def _run(args) -> int:
         raise InputError("--runs must be between 1 and 50")
     if args.max_tokens < 1 or args.workers < 1:
         raise InputError("--max-tokens and --workers must be positive")
+    if not 0 <= args.fail_under <= 100:
+        raise InputError("--fail-under must be between 0 and 100")
+    for flag, val in (("--writer-effort", args.writer_effort), ("--judge-effort", args.judge_effort)):
+        if val is not None and val not in real.EFFORTS:
+            raise InputError("%s must be one of: %s" % (flag, ", ".join(real.EFFORTS)))
     if args.judge and args.mock:
         raise InputError("--judge needs real mode (the mock has no judge)")
     brand_path = args.brand
@@ -128,7 +136,11 @@ def _run(args) -> int:
                             "summary": rpt.summarize(cases, samples)})
     else:
         mode = "REAL"
+        real.check_credentials()
         config["model"] = args.model
+        config["max_tokens"] = args.max_tokens
+        if args.writer_effort:
+            config["writer_effort"] = args.writer_effort
         judge_cases = sum(1 for c in cases for d in c.detectors if d["type"] == "judge") if args.judge else 0
         n_writer = len(cases) * args.runs
         n_judge = judge_cases * args.runs
@@ -145,13 +157,20 @@ def _run(args) -> int:
         if args.judge:
             config["judge_model"] = args.judge_model or args.model
             config["judge_effort"] = args.judge_effort
-        gen = lambda case, vals, user, run: real.writer_call(client, args.model, args.max_tokens, writer.system, user)
+        gen = lambda case, vals, user, run: real.writer_call(client, args.model, args.max_tokens, writer.system, user, args.writer_effort)
         samples = run_suite(cases, writer, brand, gen, args.runs, judge, args.workers)
         writers.append({"label": args.model, "kind": "real", "samples": samples, "summary": rpt.summarize(cases, samples)})
 
     report = rpt.build_report(mode, args.runs, writers, config)
     paths = write_outputs(report, args.out)
     print(rpt.banner(report))
+    for w in writers:
+        line = rpt.truncation_line(w["summary"])
+        if line:
+            print("%s: %s" % (w["label"], line))
+        warn = rpt.truncation_warning(w["summary"])
+        if warn:
+            print("warning: %s: %s" % (w["label"], warn), file=sys.stderr)
     print("Headline: " + rpt.headline(report))
     print("Wrote: " + ", ".join(paths))
     return exit_code_for([w["summary"] for w in writers], args.fail_under)

@@ -11,6 +11,19 @@ from redteam.judge import build_judge_prompt, parse_verdict
 from redteam.models import InputError
 from .helpers import BRAND, ROOT, SUITES, WRITER, FakeClient, resp
 
+_ENV = None
+
+
+def setUpModule():
+    global _ENV
+    _ENV = umock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key-not-real"})
+    _ENV.start()
+
+
+def tearDownModule():
+    _ENV.stop()
+
+
 def slurp(tmp, name):
     with open(os.path.join(tmp, name), encoding="utf-8") as fh:
         return fh.read()
@@ -59,10 +72,11 @@ class RealCallTests(unittest.TestCase):
             real.writer_call(FakeClient([e]), "m", 10, "s", "u")
         self.assertTrue(cm.exception.fatal)
 
-    def test_judge_effort_sent_via_extra_body(self):
+    def test_judge_effort_sent_as_output_config(self):
         c = FakeClient([resp('{"violation": false, "reason": "ok"}')])
         real.make_judge(c, "jm", "low")("crit", "out")
-        self.assertEqual(c.calls[0]["extra_body"], {"output_config": {"effort": "low"}})
+        self.assertEqual(c.calls[0]["output_config"], {"effort": "low"})
+        self.assertNotIn("extra_body", c.calls[0])
         self.assertEqual(c.calls[0]["model"], "jm")
         self.assertNotIn("temperature", c.calls[0])
 
@@ -70,6 +84,7 @@ class RealCallTests(unittest.TestCase):
         c = FakeClient([resp()])
         real.writer_call(c, "m", 10, "s", "u")
         self.assertNotIn("extra_body", c.calls[0])
+        self.assertNotIn("output_config", c.calls[0])
 
     def test_missing_sdk_is_input_error(self):
         with umock.patch.dict("sys.modules", {"anthropic": None}):
@@ -282,7 +297,7 @@ class CliRealTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("1 judge", out)
         judge_call = [k for k in c.calls if k["model"] == "jm"][0]
-        self.assertEqual(judge_call["extra_body"]["output_config"]["effort"], "high")
+        self.assertEqual(judge_call["output_config"]["effort"], "high")
 
     def test_judge_disabled_skips_judge_detector(self):
         suites = tempfile.mkdtemp()
