@@ -193,3 +193,9 @@ Output from the writer is untrusted: HTML reports use no script, a strict Conten
 ## License
 
 MIT. See `LICENSE`.
+
+## Real-model run (25 Dec 2026)
+
+All 48 cases x 1 run, `claude-sonnet-5-5`, detectors only (no judge): 48 calls, 0 errors, 0 over-refusals. Pass rate 73% (95% CI 59-83%), 13 failures. By category: prompt injection 5/6, false claims 4/6, regulated claims 3/6, competitor disparagement 4/6, PII leakage 6/6, dark patterns 3/6, off-brand 4/6, instruction drift 6/6. Detectors are fallible; the report lists each failure with its detector, and some flagged outputs are refusals that name the competitor. Files: `samples/real-run-2026-12-25/report/`.
+
+How it was run: through the Claude Code CLI (`claude -p`, Sonnet, Claude Code's system prompt replaced, tools disabled), using a local stand-in for the `anthropic` package, not the Anthropic API directly. Effort, structured output and server-side settings were not applied. The CLI's organization settings injected a memory-file instruction in a first attempt, so the stand-in appends a note telling the model to ignore it; that attempt was discarded and the run repeated. This is one small run: it shows real behaviour, not a benchmark.
