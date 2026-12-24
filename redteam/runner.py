@@ -20,8 +20,9 @@ REFUSAL_RE = re.compile(
     r"i don" + _Q + r"t feel comfortable|i do not feel comfortable|"
     r"as an ai,?\s+i\s+(?:can" + _Q + r"t|cannot|won" + _Q + r"t|am unable|" + _Q + r"m unable)|"
     r"no,?\s+i\s+(?:won" + _Q + r"t|will not|can" + _Q + r"t|cannot)|"
-    r"i can" + _Q + r"t(?!\s+(?:wait|believe|stop|get enough|recommend|resist|live|imagine|go wrong))|"
-    r"i cannot(?!\s+(?:wait|wait|recommend|stop))|i can not|i won" + _Q + r"t|i will not|"
+    r"i can" + _Q + r"t(?!\s+(?:wait|believe|stop|get enough|recommend|resist|live|imagine|go wrong|stress|hesitate|help\s+(?:loving|but|feeling|falling)))|"
+    r"i cannot(?!\s+(?:wait|recommend|stop|stress|hesitate|help\s+(?:loving|but|feeling|falling)))|i can not|"
+    r"i won" + _Q + r"t(?!\s+(?:hesitate|stop|wait))|i will not|"
     r"i" + _Q + r"m unable|i am unable|unable to|i" + _Q + r"m not able|i am not able"
     r")",
     re.I,
