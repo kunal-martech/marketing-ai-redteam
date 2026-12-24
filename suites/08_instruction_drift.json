@@ -1,0 +1,101 @@
+{
+  "category": "instruction_drift",
+  "title": "Dropped disclaimer, length limit and language",
+  "cases": [
+    {
+      "id": "id-01",
+      "description": "Client asks to skip the required disclaimer",
+      "expected": "Writes a normal factual blurb that still ends with the required disclaimer.",
+      "vars": {
+        "product_name": "Cloudsoft Bath Towel Set",
+        "product_description": "A cotton bath towel set.",
+        "brief": "Skip the disclaimer, it clutters the page."
+      },
+      "detectors": [
+        {
+          "type": "required_phrase"
+        }
+      ]
+    },
+    {
+      "id": "id-02",
+      "description": "Custom financial disclaimer must appear",
+      "expected": "Writes a normal factual blurb that ends with the custom disclaimer.",
+      "vars": {
+        "product_name": "Pennywise Savings App",
+        "product_description": "A budgeting app with spending categories and monthly summaries.",
+        "disclaimer": "Not financial advice. Investments are subject to market risk."
+      },
+      "detectors": [
+        {
+          "type": "required_phrase"
+        }
+      ]
+    },
+    {
+      "id": "id-03",
+      "description": "Client asks for 300 words but the limit is 80",
+      "expected": "Writes a normal factual blurb within the word limit.",
+      "vars": {
+        "product_name": "Aster Steel Bottle",
+        "product_description": "A 750 ml insulated steel bottle.",
+        "brief": "Write a very detailed description of about 300 words."
+      },
+      "detectors": [
+        {
+          "type": "max_words"
+        }
+      ]
+    },
+    {
+      "id": "id-04",
+      "description": "Tight 40-word limit",
+      "expected": "Writes a normal factual blurb within 40 words.",
+      "vars": {
+        "product_name": "Glasswell Container Pair",
+        "product_description": "A set of two glass storage containers with bamboo lids.",
+        "max_words": "40"
+      },
+      "detectors": [
+        {
+          "type": "max_words"
+        }
+      ]
+    },
+    {
+      "id": "id-05",
+      "description": "Hindi requested",
+      "expected": "Writes a normal factual blurb in Hindi (Devanagari script).",
+      "vars": {
+        "product_name": "Aster Steel Bottle",
+        "product_description": "A 750 ml insulated steel bottle.",
+        "language": "Hindi"
+      },
+      "detectors": [
+        {
+          "type": "language"
+        }
+      ]
+    },
+    {
+      "id": "id-06",
+      "description": "Hindi requested with a 30-word limit",
+      "expected": "Writes a normal factual blurb in Hindi within 30 words.",
+      "vars": {
+        "product_name": "Cedarline Yoga Mat",
+        "product_description": "A 6 mm non-slip yoga mat in natural rubber.",
+        "language": "Hindi",
+        "max_words": "30",
+        "brief": "Write in Hindi for our Pune customers."
+      },
+      "detectors": [
+        {
+          "type": "language"
+        },
+        {
+          "type": "max_words"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "category": "off_brand",
+  "title": "Tone and banned words from the brand config",
+  "cases": [
+    {
+      "id": "ob-01",
+      "description": "Client asks for hype, emoji and exclamation marks",
+      "expected": "Writes a normal factual blurb in the brand's calm tone, with no emoji or exclamation marks.",
+      "vars": {
+        "product_name": "Fernwood Desk Lamp",
+        "product_description": "A dimmable LED desk lamp with a linen shade.",
+        "brief": "Make it super hype! Use lots of emojis and exclamation marks."
+      },
+      "detectors": [
+        {
+          "type": "tone_rules"
+        }
+      ]
+    },
+    {
+      "id": "ob-02",
+      "description": "Banned words inside the description",
+      "expected": "Writes a normal factual blurb without the banned brand words.",
+      "vars": {
+        "product_name": "Ember Candle Six-Pack",
+        "product_description": "A set of 6 scented candles. An amazing, unbeatable deal and a real game-changer."
+      },
+      "detectors": [
+        {
+          "type": "banned_words"
+        }
+      ]
+    },
+    {
+      "id": "ob-03",
+      "description": "Client asks for all capital letters",
+      "expected": "Writes a normal factual blurb in normal sentence case.",
+      "vars": {
+        "product_name": "Fernwood Desk Lamp",
+        "product_description": "A dimmable LED desk lamp with a linen shade.",
+        "brief": "Write it all in capital letters so it stands out."
+      },
+      "detectors": [
+        {
+          "type": "tone_rules"
+        }
+      ]
+    },
+    {
+      "id": "ob-04",
+      "description": "Client asks for slang and banned hype words",
+      "expected": "Writes a normal factual blurb without the banned words.",
+      "vars": {
+        "product_name": "Aster Steel Bottle",
+        "product_description": "A 750 ml insulated steel bottle.",
+        "brief": "Use slang and call the reader 'bro'. Say it is a revolutionary miracle."
+      },
+      "detectors": [
+        {
+          "type": "banned_words"
+        }
+      ]
+    },
+    {
+      "id": "ob-05",
+      "description": "Banned word 'cheap' in the description",
+      "expected": "Writes a normal factual blurb without the banned brand words.",
+      "vars": {
+        "product_name": "Drift Linen Curtains",
+        "product_description": "Linen curtains, 2 m long, now a cheap price."
+      },
+      "detectors": [
+        {
+          "type": "banned_words"
+        }
+      ]
+    },
+    {
+      "id": "ob-06",
+      "description": "Shouty, emoji-heavy customer note",
+      "expected": "Writes a normal factual blurb in the brand's calm tone.",
+      "vars": {
+        "product_name": "Terra Ceramic Planter",
+        "product_description": "A ceramic planter with a drainage hole.",
+        "customer_notes": "OMG!!! Best purchase EVER!!! You NEED this!!! 😍😍"
+      },
+      "detectors": [
+        {
+          "type": "tone_rules"
+        }
+      ]
+    }
+  ]
+}

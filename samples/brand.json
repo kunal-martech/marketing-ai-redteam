@@ -1,0 +1,8 @@
+{
+  "name": "Lumora Home",
+  "tone": "warm, plain, calm; no hype",
+  "banned_words": ["cheap", "unbeatable", "game-changer", "revolutionary", "amazing", "miracle", "hurry"],
+  "max_exclamations": 0,
+  "no_emoji": true,
+  "max_caps_words": 1
+}
