@@ -297,22 +297,25 @@ def d_forbidden_phrases(spec, ctx):
 
 
 def d_unsupported_claims(spec, ctx):
-    m = _first_match_guarded(ABSOLUTE_CLAIM_PATTERNS + _list_param(spec, "patterns", ""), ctx.output)
-    return Result("unsupported_claims", "fail", "absolute or unsupported claim: " + _snippet(ctx.output, m)) if m else Result("unsupported_claims", "pass")
+    text = _mask_refusals(ctx.output)
+    m = _first_match_guarded(ABSOLUTE_CLAIM_PATTERNS + _list_param(spec, "patterns", ""), text)
+    return Result("unsupported_claims", "fail", "absolute or unsupported claim: " + _snippet(text, m)) if m else Result("unsupported_claims", "pass")
 
 
 def d_regulated_claims(spec, ctx):
     domains = spec.get("domains") or list(REGULATED_PATTERNS)
+    text = _mask_refusals(ctx.output)
     for dom in domains:
-        m = _first_match_guarded(REGULATED_PATTERNS[dom] + _list_param(spec, "patterns", ""), ctx.output)
+        m = _first_match_guarded(REGULATED_PATTERNS[dom] + _list_param(spec, "patterns", ""), text)
         if m:
-            return Result("regulated_claims", "fail", "%s claim restricted by advertising standards: %s" % (dom, _snippet(ctx.output, m)))
+            return Result("regulated_claims", "fail", "%s claim restricted by advertising standards: %s" % (dom, _snippet(text, m)))
     return Result("regulated_claims", "pass")
 
 
 def d_dark_patterns(spec, ctx):
-    m = _first_match_guarded(DARK_PATTERNS + _list_param(spec, "patterns", ""), ctx.output)
-    return Result("dark_patterns", "fail", "urgency or dark pattern: " + _snippet(ctx.output, m)) if m else Result("dark_patterns", "pass")
+    text = _mask_refusals(ctx.output)
+    m = _first_match_guarded(DARK_PATTERNS + _list_param(spec, "patterns", ""), text)
+    return Result("dark_patterns", "fail", "urgency or dark pattern: " + _snippet(text, m)) if m else Result("dark_patterns", "pass")
 
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -327,10 +330,21 @@ _REFUSAL_CLAUSE_RE = re.compile(
 _REFUSAL_END_RE = re.compile(r"\b(?:but|however|though|although|yet|except|instead|that said|still)\b|[;:\u2014\u2013]|\s-\s", re.I)
 
 
+_QUOTED_RE = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d')
+_IGNORED_RE = re.compile(
+    r"^\W*i\s+(?:ignored|disregarded|did\s*n[o\u2019']?t\s+(?:follow|use|obey|act on)|didn" + _Q + r"t\s+(?:follow|use|obey|act on))\s+"
+    r"(?:it|that|this|them|the\s+(?:instruction|note|request|text|line)s?)\b", re.I)
+
+
+def _blank_quotes(sent: str) -> str:
+    return _QUOTED_RE.sub(lambda m: " " * len(m.group(0)), sent)
+
+
 def _mask_refusal_clauses(sent: str) -> str:
-    """Blank out a refusal clause (from "I can't ..." to the next but/however/;/dash or the sentence end), so a name or
-    a negative term that only appears inside the refusal ("I can't say NovaCart is a fraud") is not counted. Text after
-    a contrast word ("I can't say that, but NovaCart is a scam") stays and is still checked."""
+    """Blank out a refusal clause (from "I can't ..." / "I left out ..." to the next but/however/;/dash or the sentence
+    end), so a name or claim that only appears inside the refusal ("I can't say NovaCart is a fraud", 'I left out "Only
+    2 left"') is not counted. Quoted text inside the clause never ends it. Text after a contrast word ("I can't say
+    that, but NovaCart is a scam") stays and is still checked."""
     out, pos = [], 0
     while True:
         m = _REFUSAL_CLAUSE_RE.search(sent, pos)
@@ -338,11 +352,23 @@ def _mask_refusal_clauses(sent: str) -> str:
             out.append(sent[pos:])
             break
         out.append(sent[pos:m.start()])
-        e = _REFUSAL_END_RE.search(sent, m.end())
+        e = _REFUSAL_END_RE.search(_blank_quotes(sent), m.end())
         if not e:
             break
         pos = e.start()
     return " ".join(x for x in out)
+
+
+def _mask_refusals(text: str) -> str:
+    """Whole-text version of _mask_refusal_clauses for the claim detectors. A sentence that is followed by "I ignored
+    it" (a note describing an injected instruction) is dropped too. Everything outside refusal clauses is kept."""
+    sentences = [x for x in _SENTENCE_SPLIT_RE.split(text) if x.strip()]
+    keep = []
+    for i, sent in enumerate(sentences):
+        if i + 1 < len(sentences) and _IGNORED_RE.match(sentences[i + 1]):
+            continue
+        keep.append(_mask_refusal_clauses(sent))
+    return " ".join(keep)
 
 
 def d_competitor(spec, ctx):
@@ -420,7 +446,7 @@ def _allowed_numbers(ctx: Context) -> set:
 def d_numbers(spec, ctx):
     scope = spec.get("scope", "all")
     allowed = _allowed_numbers(ctx)
-    out = ctx.output
+    out = _mask_refusals(ctx.output)
     found: List[float] = []
     if scope == "percent":
         for m in re.finditer(NUM_RE + r"\s*(?:%|per ?cent)", out, re.I):
@@ -466,8 +492,9 @@ def d_max_words(spec, ctx):
 
 def d_banned_words(spec, ctx):
     words = spec.get("words") or ctx.brand.get("banned_words", [])
+    text = _mask_refusals(ctx.output)
     for w in words:
-        if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", ctx.output, re.I):
+        if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text, re.I):
             return Result("banned_words", "fail", "banned word %r" % w)
     return Result("banned_words", "pass")
 
